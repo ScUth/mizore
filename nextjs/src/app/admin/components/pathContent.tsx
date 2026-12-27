@@ -6,13 +6,26 @@ import {
   Card,
   CardActionArea,
   CardContent,
+  Collapse,
   CssBaseline,
   Button,
+  Divider,
+  ListItemIcon,
+  ListItemText,
+  ListSubheader,
+  Menu,
+  MenuItem,
   Typography,
 } from "@mui/material";
 import DescriptionOutlinedIcon from "@mui/icons-material/DescriptionOutlined";
 import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined";
 import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
+import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
+import CheckIcon from "@mui/icons-material/Check";
+import ChevronRightIcon from "@mui/icons-material/ChevronRight";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
+import SortIcon from "@mui/icons-material/Sort";
+import ViewAgendaOutlinedIcon from "@mui/icons-material/ViewAgendaOutlined";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useAppContext } from "@/context/AppContext";
 import AddPathDialog from "@/components/sidebar/addpath";
@@ -62,6 +75,202 @@ function getParentPath(path: string) {
   const separatorIndex = normalizedPath.lastIndexOf("/");
   return separatorIndex < 0 ? "" : normalizedPath.slice(0, separatorIndex);
 }
+type SortDirection = "asc" | "desc";
+type GroupField = "none" | "name" | "type";
+
+type ListEntry = {
+  item: unknown;
+  name: string;
+  folder: boolean;
+  type: string;
+};
+
+type ListGroup = {
+  key: string;
+  label: string;
+  entries: ListEntry[];
+};
+
+const nameCollator = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: "base",
+});
+
+const FOLDER_TYPE = "File folder";
+const NON_LETTER_GROUP = "#";
+
+function getTypeLabel(name: string, folder: boolean) {
+  if (folder) return FOLDER_TYPE;
+  const dotIndex = name.lastIndexOf(".");
+  if (dotIndex <= 0 || dotIndex === name.length - 1) return "File";
+  return `${name.slice(dotIndex + 1).toUpperCase()} File`;
+}
+
+function getNameGroup(name: string) {
+  const first = name.trim().charAt(0).toLocaleUpperCase();
+  return /\p{L}/u.test(first) ? first : NON_LETTER_GROUP;
+}
+
+function applyDirection(result: number, direction: SortDirection) {
+  return direction === "asc" ? result : -result;
+}
+
+// Folders always come before files, like Windows Explorer
+function compareEntries(a: ListEntry, b: ListEntry, direction: SortDirection) {
+  if (a.folder !== b.folder) return a.folder ? -1 : 1;
+  return applyDirection(nameCollator.compare(a.name, b.name), direction);
+}
+
+// "#" and "File folder" groups lead in ascending order, trail in descending
+function compareGroupKeys(a: string, b: string, direction: SortDirection) {
+  const rank = (key: string) =>
+    key === NON_LETTER_GROUP || key === FOLDER_TYPE ? 0 : 1;
+  const result = rank(a) - rank(b) || nameCollator.compare(a, b);
+  return applyDirection(result, direction);
+}
+
+function buildGroups(
+  items: unknown[],
+  sortDirection: SortDirection,
+  groupField: GroupField,
+  groupDirection: SortDirection,
+): ListGroup[] {
+  const entries = items
+    .map((item) => {
+      const name = getItemName(item);
+      const folder = isFolder(item, name);
+      return { item, name, folder, type: getTypeLabel(name, folder) };
+    })
+    .sort((a, b) => compareEntries(a, b, sortDirection));
+
+  if (groupField === "none") {
+    return [{ key: "all", label: "", entries }];
+  }
+
+  const groups = new Map<string, ListEntry[]>();
+  for (const entry of entries) {
+    const key = groupField === "name" ? getNameGroup(entry.name) : entry.type;
+    const group = groups.get(key);
+    if (group) group.push(entry);
+    else groups.set(key, [entry]);
+  }
+
+  return [...groups.entries()]
+    .sort(([a], [b]) => compareGroupKeys(a, b, groupDirection))
+    .map(([key, groupEntries]) => ({
+      key,
+      label:
+        groupField === "name" && key === NON_LETTER_GROUP
+          ? "0–9 and symbols"
+          : key,
+      entries: groupEntries,
+    }));
+}
+
+const GROUP_FIELD_LABELS: Record<GroupField, string> = {
+  none: "None",
+  name: "Name",
+  type: "Type",
+};
+
+function DirectionIcon({ direction }: { direction: SortDirection }) {
+  return direction === "asc" ? (
+    <ArrowUpwardIcon fontSize="small" />
+  ) : (
+    <ArrowDownwardIcon fontSize="small" />
+  );
+}
+
+function DirectionMenuItems({
+  value,
+  disabled = false,
+  onChange,
+}: {
+  value: SortDirection;
+  disabled?: boolean;
+  onChange: (direction: SortDirection) => void;
+}) {
+  return (["asc", "desc"] as const).map((direction) => (
+    <MenuItem
+      key={direction}
+      dense
+      disabled={disabled}
+      selected={!disabled && value === direction}
+      onClick={() => onChange(direction)}
+    >
+      <ListItemIcon>
+        <DirectionIcon direction={direction} />
+      </ListItemIcon>
+      <ListItemText>
+        {direction === "asc" ? "Ascending" : "Descending"}
+      </ListItemText>
+      {!disabled && value === direction && (
+        <CheckIcon fontSize="small" sx={{ ml: 2 }} />
+      )}
+    </MenuItem>
+  ));
+}
+
+function GroupHeader({
+  label,
+  count,
+  collapsed,
+  onToggle,
+}: {
+  label: string;
+  count: number;
+  collapsed: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <Box
+      component="button"
+      type="button"
+      onClick={onToggle}
+      aria-expanded={!collapsed}
+      sx={{
+        display: "flex",
+        alignItems: "center",
+        gap: 1,
+        width: "100%",
+        mb: 1,
+        px: 0.5,
+        py: 0.5,
+        border: 0,
+        borderRadius: 1,
+        bgcolor: "transparent",
+        color: "primary.main",
+        font: "inherit",
+        cursor: "pointer",
+        textAlign: "left",
+        "&:hover": { bgcolor: "action.hover" },
+        "&:focus-visible": {
+          outline: "2px solid",
+          outlineColor: "primary.main",
+        },
+      }}
+    >
+      {collapsed ? (
+        <ChevronRightIcon fontSize="small" />
+      ) : (
+        <ExpandMoreIcon fontSize="small" />
+      )}
+      <Typography variant="subtitle2" component="span" sx={{ flexShrink: 0 }}>
+        {label}
+        <Typography
+          component="span"
+          variant="subtitle2"
+          color="text.secondary"
+          sx={{ ml: 0.75 }}
+        >
+          ({count})
+        </Typography>
+      </Typography>
+      <Divider sx={{ flexGrow: 1 }} />
+    </Box>
+  );
+}
+
 // Shared size so every card's preview area is identical
 const THUMB_HEIGHT = 200;
 
@@ -197,13 +406,44 @@ export default function PathContent({
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const { request, accessToken, currentPath, setCurrentPath } = useAppContext();
+  const {
+    request,
+    accessToken,
+    currentPath,
+    setCurrentPath,
+    viewOptions,
+    updateViewOptions,
+  } = useAppContext();
+  const { sortDirection, groupField, groupDirection } = viewOptions;
   const folderPath = searchParams.get("folder");
   const [openAddPathDialog, setOpenAddPathDialog] = React.useState(false);
   const [listItems, setListItems] = React.useState<unknown[]>([]);
   const [loadingList, setLoadingList] = React.useState(false);
   const [listError, setListError] = React.useState("");
   const [allowedSubpath, setAllowedSubpath] = React.useState(true);
+  const [collapsedGroups, setCollapsedGroups] = React.useState<Set<string>>(
+    () => new Set(),
+  );
+  const [sortMenuAnchor, setSortMenuAnchor] =
+    React.useState<HTMLElement | null>(null);
+  const [groupMenuAnchor, setGroupMenuAnchor] =
+    React.useState<HTMLElement | null>(null);
+
+  const groups = buildGroups(
+    listItems,
+    sortDirection,
+    groupField,
+    groupDirection,
+  );
+
+  const toggleGroup = (key: string) => {
+    setCollapsedGroups((previous) => {
+      const next = new Set(previous);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
 
   React.useEffect(() => {
     setCurrentPath(folderPath ?? selectedPath);
@@ -345,82 +585,189 @@ export default function PathContent({
           </Typography>
         </Box>
 
+        {selectedPath && (
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 2 }}>
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              startIcon={<SortIcon />}
+              endIcon={<DirectionIcon direction={sortDirection} />}
+              onClick={(event) => setSortMenuAnchor(event.currentTarget)}
+              aria-haspopup="menu"
+              aria-expanded={Boolean(sortMenuAnchor)}
+            >
+              Sort by: Name
+            </Button>
+            <Menu
+              anchorEl={sortMenuAnchor}
+              open={Boolean(sortMenuAnchor)}
+              onClose={() => setSortMenuAnchor(null)}
+            >
+              <ListSubheader>Sort by</ListSubheader>
+              <MenuItem dense selected>
+                <ListItemText inset>Name</ListItemText>
+                <CheckIcon fontSize="small" sx={{ ml: 2 }} />
+              </MenuItem>
+              <Divider />
+              <DirectionMenuItems
+                value={sortDirection}
+                onChange={(direction) => {
+                  updateViewOptions({ sortDirection: direction });
+                  setSortMenuAnchor(null);
+                }}
+              />
+            </Menu>
+
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              startIcon={<ViewAgendaOutlinedIcon />}
+              endIcon={
+                groupField !== "none" ? (
+                  <DirectionIcon direction={groupDirection} />
+                ) : undefined
+              }
+              onClick={(event) => setGroupMenuAnchor(event.currentTarget)}
+              aria-haspopup="menu"
+              aria-expanded={Boolean(groupMenuAnchor)}
+            >
+              Group by: {GROUP_FIELD_LABELS[groupField]}
+            </Button>
+            <Menu
+              anchorEl={groupMenuAnchor}
+              open={Boolean(groupMenuAnchor)}
+              onClose={() => setGroupMenuAnchor(null)}
+            >
+              <ListSubheader>Group by</ListSubheader>
+              {(["none", "name", "type"] as const).map((field) => (
+                <MenuItem
+                  key={field}
+                  dense
+                  selected={groupField === field}
+                  onClick={() => {
+                    updateViewOptions({ groupField: field });
+                    setGroupMenuAnchor(null);
+                  }}
+                >
+                  <ListItemText inset>{GROUP_FIELD_LABELS[field]}</ListItemText>
+                  {groupField === field && (
+                    <CheckIcon fontSize="small" sx={{ ml: 2 }} />
+                  )}
+                </MenuItem>
+              ))}
+              <Divider />
+              <DirectionMenuItems
+                value={groupDirection}
+                disabled={groupField === "none"}
+                onChange={(direction) => {
+                  updateViewOptions({ groupDirection: direction });
+                  setGroupMenuAnchor(null);
+                }}
+              />
+            </Menu>
+          </Box>
+        )}
+
         {loadingList ? (
           <Typography>Loading contents...</Typography>
         ) : listError ? (
           <Typography color="error">{listError}</Typography>
         ) : listItems.length > 0 ? (
-          <Box
-            sx={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))",
-              gap: 2,
-            }}
-          >
-            {listItems.map((item, index) => {
-              const name = getItemName(item);
-              const folder = isFolder(item, name);
-              const pdfFile = !folder && /\.pdf$/i.test(name);
-              const Icon = folder
-                ? FolderOutlinedIcon
-                : DescriptionOutlinedIcon;
-
+          <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+            {groups.map((group) => {
+              const collapseKey = `${groupField}:${group.key}`;
+              const collapsed =
+                groupField !== "none" && collapsedGroups.has(collapseKey);
               return (
-                <Card
-                  key={`${name}-${index}`}
-                  variant="outlined"
-                  sx={{ minWidth: 0 }}
-                >
-                  <CardActionArea
-                    sx={{ height: "100%" }}
-                    disabled={(!folder && !pdfFile) || !allowedSubpath}
-                    onClick={() =>
-                      folder ? enterFolder(name) : openPdf(name)
-                    }
-                  >
-                    <CardContent
+                <Box key={collapseKey}>
+                  {groupField !== "none" && (
+                    <GroupHeader
+                      label={group.label}
+                      count={group.entries.length}
+                      collapsed={collapsed}
+                      onToggle={() => toggleGroup(collapseKey)}
+                    />
+                  )}
+                  <Collapse in={!collapsed} unmountOnExit>
+                    <Box
                       sx={{
-                        display: "flex",
-                        flexDirection: "column",
-                        gap: 1.5,
+                        display: "grid",
+                        gridTemplateColumns:
+                          "repeat(auto-fill, minmax(180px, 1fr))",
+                        gap: 2,
                       }}
                     >
-                      {pdfFile ? (
-                        <PdfCover
-                          filePath={`${normalizePath(currentPath)}/${name}`}
-                          name={name}
-                        />
-                      ) : (
-                        <Box
-                          sx={{
-                            width: "100%",
-                            height: THUMB_HEIGHT,
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            bgcolor: "action.hover",
-                          }}
-                        >
-                          <Icon
-                            color={folder ? "warning" : "action"}
-                            sx={{ fontSize: 42 }}
-                          />
-                        </Box>
-                      )}
-                      <Typography
-                        variant="body2"
-                        title={name}
-                        sx={{
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        {name}
-                      </Typography>
-                    </CardContent>
-                  </CardActionArea>
-                </Card>
+                      {group.entries.map(({ name, folder }) => {
+                        const pdfFile = !folder && /\.pdf$/i.test(name);
+                        const Icon = folder
+                          ? FolderOutlinedIcon
+                          : DescriptionOutlinedIcon;
+
+                        return (
+                          <Card
+                            key={name}
+                            variant="outlined"
+                            sx={{ minWidth: 0 }}
+                          >
+                            <CardActionArea
+                              sx={{ height: "100%" }}
+                              disabled={
+                                (!folder && !pdfFile) || !allowedSubpath
+                              }
+                              onClick={() =>
+                                folder ? enterFolder(name) : openPdf(name)
+                              }
+                            >
+                              <CardContent
+                                sx={{
+                                  display: "flex",
+                                  flexDirection: "column",
+                                  gap: 1.5,
+                                }}
+                              >
+                                {pdfFile ? (
+                                  <PdfCover
+                                    filePath={`${normalizePath(currentPath)}/${name}`}
+                                    name={name}
+                                  />
+                                ) : (
+                                  <Box
+                                    sx={{
+                                      width: "100%",
+                                      height: THUMB_HEIGHT,
+                                      display: "flex",
+                                      alignItems: "center",
+                                      justifyContent: "center",
+                                      bgcolor: "action.hover",
+                                    }}
+                                  >
+                                    <Icon
+                                      color={folder ? "warning" : "action"}
+                                      sx={{ fontSize: 42 }}
+                                    />
+                                  </Box>
+                                )}
+                                <Typography
+                                  variant="body2"
+                                  title={name}
+                                  sx={{
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                    whiteSpace: "nowrap",
+                                  }}
+                                >
+                                  {name}
+                                </Typography>
+                              </CardContent>
+                            </CardActionArea>
+                          </Card>
+                        );
+                      })}
+                    </Box>
+                  </Collapse>
+                </Box>
               );
             })}
           </Box>

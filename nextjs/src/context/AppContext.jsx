@@ -13,11 +13,43 @@ const STORAGE_KEYS = {
   accessToken: "accessToken",
   refreshToken: "refreshToken",
   authUser: "authUser",
+  viewOptions: "viewOptions",
 };
+
+/** @type {ViewOptions} */
+const DEFAULT_VIEW_OPTIONS = {
+  sortDirection: "asc",
+  groupField: "none",
+  groupDirection: "asc",
+};
+
+/** @returns {ViewOptions} */
+function readStoredViewOptions() {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.viewOptions);
+    const stored = raw ? JSON.parse(raw) : {};
+    const isDirection = (value) => value === "asc" || value === "desc";
+    return {
+      sortDirection: isDirection(stored?.sortDirection)
+        ? stored.sortDirection
+        : DEFAULT_VIEW_OPTIONS.sortDirection,
+      groupField: ["none", "name", "type"].includes(stored?.groupField)
+        ? stored.groupField
+        : DEFAULT_VIEW_OPTIONS.groupField,
+      groupDirection: isDirection(stored?.groupDirection)
+        ? stored.groupDirection
+        : DEFAULT_VIEW_OPTIONS.groupDirection,
+    };
+  } catch (error) {
+    console.error("Failed to read stored view options", error);
+    return DEFAULT_VIEW_OPTIONS;
+  }
+}
 
 /**
  * @typedef {{ id?: string | number, username?: string, role?: string }} AppUser
  * @typedef {{ id?: string | number, _id?: string | number, name?: string, label?: string, path?: string, allowed_subpath?: boolean }} AppPath
+ * @typedef {{ sortDirection: "asc" | "desc", groupField: "none" | "name" | "type", groupDirection: "asc" | "desc" }} ViewOptions
  * @typedef {Object} AppContextValue
  * @property {AppUser | null} user
  * @property {import("react").Dispatch<import("react").SetStateAction<AppUser | null>>} setUser
@@ -33,6 +65,8 @@ const STORAGE_KEYS = {
  * @property {string} pathsError
  * @property {string} currentPath
  * @property {import("react").Dispatch<import("react").SetStateAction<string>>} setCurrentPath
+ * @property {ViewOptions} viewOptions
+ * @property {(patch: Partial<ViewOptions>) => void} updateViewOptions
  * @property {(url: string, options?: RequestInit) => Promise<Response>} request
  * @property {(credentials: { username: string, password: string }) => Promise<{ user: AppUser, accessToken: string, refreshToken: string }>} login
  * @property {() => void} logout
@@ -75,6 +109,23 @@ export function AppProvider({ children }) {
   const [pathsLoading, setPathsLoading] = useState(false);
   const [pathsError, setPathsError] = useState("");
   const [currentPath, setCurrentPath] = useState("");
+  const [viewOptions, setViewOptions] = useState(DEFAULT_VIEW_OPTIONS);
+
+  useEffect(() => {
+    setViewOptions(readStoredViewOptions());
+  }, []);
+
+  const updateViewOptions = useCallback((patch) => {
+    setViewOptions((current) => {
+      const next = { ...current, ...patch };
+      try {
+        window.localStorage.setItem(STORAGE_KEYS.viewOptions, JSON.stringify(next));
+      } catch (error) {
+        console.error("Failed to save view options", error);
+      }
+      return next;
+    });
+  }, []);
 
   const clearSession = useCallback(() => {
     if (typeof window !== "undefined") {
@@ -284,6 +335,8 @@ export function AppProvider({ children }) {
       pathsError,
       currentPath,
       setCurrentPath,
+      viewOptions,
+      updateViewOptions,
       request,
       login,
       logout,
@@ -310,7 +363,9 @@ export function AppProvider({ children }) {
       removePath,
       request,
       upsertPath,
+      updateViewOptions,
       user,
+      viewOptions,
     ],
   );
 
