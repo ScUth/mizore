@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { after, test } from 'node:test'
 import { generateAccessToken } from '../../utils/jwt.js'
@@ -76,6 +77,63 @@ test('downloading a file from the second root returns its contents', async () =>
 
     assert.equal(response.statusCode, 200)
     assert.equal(response.body, 'Notes contents')
+})
+
+test('PDF previews are saved and served from the repository cache', async () => {
+    const filename = `preview-${randomUUID()}.pdf`
+    const filePath = path.join(sharedFolder, filename)
+    const cacheDirectory = path.resolve('.cache/pdf-previews')
+    const fileHash = createHash('sha256').update(filePath).digest('hex')
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00])
+    const token = generateAccessToken({ id: 1, username: 'member', role: 'user' })
+    const headers = { authorization: `Bearer ${token}` }
+    await writeFile(filePath, '%PDF-1.7')
+    await mkdir(cacheDirectory, { recursive: true })
+
+    try {
+        const invalidResponse = await app.inject({
+            method: 'POST',
+            url: `/api/previews/${encodeURIComponent(filePath)}`,
+            headers,
+            payload: { preview: 'not an image' },
+        })
+        assert.equal(invalidResponse.statusCode, 400)
+
+        const saveResponse = await app.inject({
+            method: 'POST',
+            url: `/api/previews/${encodeURIComponent(filePath)}`,
+            headers,
+            payload: { preview: `data:image/png;base64,${png.toString('base64')}` },
+        })
+
+        assert.equal(saveResponse.statusCode, 201)
+        assert.deepEqual(saveResponse.json(), { saved: true })
+
+        const previewResponse = await app.inject({
+            method: 'GET',
+            url: `/api/previews/${encodeURIComponent(filePath)}`,
+            headers,
+        })
+
+        assert.equal(previewResponse.statusCode, 200)
+        assert.match(previewResponse.headers['content-type'], /image\/png/)
+        assert.deepEqual(previewResponse.rawPayload, png)
+
+        await writeFile(filePath, '%PDF-1.7 updated')
+        const stalePreviewResponse = await app.inject({
+            method: 'GET',
+            url: `/api/previews/${encodeURIComponent(filePath)}`,
+            headers,
+        })
+        assert.equal(stalePreviewResponse.statusCode, 404)
+    } finally {
+        const cacheFiles = await readdir(cacheDirectory)
+        await Promise.all(
+            cacheFiles
+                .filter((entry) => entry.startsWith(`${fileHash}-`))
+                .map((entry) => rm(path.join(cacheDirectory, entry), { force: true })),
+        )
+    }
 })
 
 test('listing files rejects paths outside every configured root', async () => {

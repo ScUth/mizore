@@ -1,4 +1,5 @@
 .env
+/node_fastify/.cache/
 /dev/*.log
 /dev/*.out
 /dev/*.aux

@@ -278,6 +278,7 @@ function PdfCover({ filePath, name }: { filePath: string; name: string }) {
   const { request } = useAppContext();
   const containerRef = React.useRef<HTMLDivElement>(null);
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
+  const [previewUrl, setPreviewUrl] = React.useState("");
   const [status, setStatus] = React.useState<"idle" | "ready" | "error">(
     "idle",
   );
@@ -287,13 +288,36 @@ function PdfCover({ filePath, name }: { filePath: string; name: string }) {
     const container = containerRef.current;
     if (!container) return;
 
+    setPreviewUrl("");
+    setStatus("idle");
     let cancelled = false;
     let loadingTask: { destroy: () => Promise<void> } | null = null;
     let renderTask: { cancel: () => void } | null = null;
+    let previewObjectUrl: string | null = null;
     const controller = new AbortController();
 
     const loadPreview = async () => {
       try {
+        const cachedResponse = await request(`/api/previews/${encodedPath}`, {
+          signal: controller.signal,
+        });
+        if (cachedResponse.ok) {
+          const previewUrl = URL.createObjectURL(await cachedResponse.blob());
+          if (cancelled) {
+            URL.revokeObjectURL(previewUrl);
+            return;
+          }
+          previewObjectUrl = previewUrl;
+          setPreviewUrl(previewUrl);
+          setStatus("ready");
+          return;
+        }
+        if (cachedResponse.status !== 404) {
+          throw new Error(
+            `Failed to load cached PDF preview (${cachedResponse.status})`,
+          );
+        }
+
         const pdfjs = await import("pdfjs-dist");
         pdfjs.GlobalWorkerOptions.workerSrc = new URL(
           "pdfjs-dist/build/pdf.worker.min.mjs",
@@ -334,7 +358,28 @@ function PdfCover({ filePath, name }: { filePath: string; name: string }) {
         const render = page.render({ canvas, canvasContext, viewport });
         renderTask = render;
         await render.promise;
-        if (!cancelled) setStatus("ready");
+        if (cancelled) return;
+
+        setStatus("ready");
+        const preview = canvas.toDataURL("image/png");
+        setPreviewUrl(preview);
+        try {
+          const saveResponse = await request(`/api/previews/${encodedPath}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ preview }),
+            signal: controller.signal,
+          });
+          if (!saveResponse.ok) {
+            throw new Error(
+              `Failed to save PDF preview (${saveResponse.status})`,
+            );
+          }
+        } catch (error) {
+          if (!cancelled && !controller.signal.aborted) {
+            console.error(`Failed to save PDF preview for "${name}"`, error);
+          }
+        }
       } catch (error) {
         if (!cancelled && !controller.signal.aborted) {
           console.error(`Failed to load PDF preview for "${name}"`, error);
@@ -361,6 +406,7 @@ function PdfCover({ filePath, name }: { filePath: string; name: string }) {
       observer.disconnect();
       renderTask?.cancel();
       void loadingTask?.destroy();
+      if (previewObjectUrl) URL.revokeObjectURL(previewObjectUrl);
     };
   }, [encodedPath, name, request]);
 
@@ -388,9 +434,22 @@ function PdfCover({ filePath, name }: { filePath: string; name: string }) {
           height: "100%",
           objectFit: "contain", // fit the whole page, no cropping
           objectPosition: "center", // center it in the box
-          display: status === "ready" ? "block" : "none",
+          display: status === "ready" && !previewUrl ? "block" : "none",
         }}
       />
+      {previewUrl && (
+        <Box
+          component="img"
+          src={previewUrl}
+          alt=""
+          sx={{
+            width: "100%",
+            height: "100%",
+            objectFit: "contain",
+            objectPosition: "center",
+          }}
+        />
+      )}
       {status !== "ready" && (
         <DescriptionOutlinedIcon color="action" sx={{ fontSize: 42 }} />
       )}

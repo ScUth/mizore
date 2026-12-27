@@ -28,6 +28,7 @@ services:
       dockerfile: Dockerfile
     container_name: mizore-backend
     volumes:
+      - ./node_fastify/.cache:/app/.cache
       - type: bind
         source: /home/yuki/sdb931/Documents
         target: /home/yuki/sdb931/Documents

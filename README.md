@@ -54,6 +54,25 @@ pnpm dev
 bun dev
 ```
 
+## PDF Preview Cache
+
+From the repository root, generate previews for PDFs in the configured
+`SHARED_FOLDERS` (or `SHARED_FOLDER`) roots:
+
+```bash
+npm --prefix node_fastify run previews:generate
+```
+
+Existing previews are skipped. To clear the cache and regenerate every PDF:
+
+```bash
+npm --prefix node_fastify run previews:regenerate
+```
+
+The generated PNGs are stored in `node_fastify/.cache/pdf-previews/`. The
+regenerate command clears the cache and rebuilds it from the shared folders.
+If a folder cannot be scanned, the existing cache is left intact.
+
 ## Note (For DEV)
 - In this app must have maximum of one **Owner**.
 
